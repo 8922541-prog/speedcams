@@ -8,14 +8,55 @@ let cams = [], routes = [], active = 0, dest = null, origin = null;
 let drive = null; // {route, watch, timer, hint, last, off, ...}
 let muted = false, lastFix = null;
 
+// ---------- тема ----------
+const THEMES = ["auto", "night", "day"];
+let theme = "auto", night = false;
+try { const t = localStorage.getItem("theme"); if (THEMES.includes(t)) theme = t; } catch { /* хранилище недоступно */ }
+const isNight = () => theme === "night" || (theme === "auto" && Core.sunAltitude(Date.now(), 58.75, 25.2) < -2);
+const styleUrl = dark => "https://tiles.openfreemap.org/styles/" + (dark ? "dark" : "liberty");
+function paintPage() {
+  night = isNight(); document.body.classList.toggle("night", night);
+  $("theme").textContent = `Тема: ${{ auto: "авто", night: "ночная", day: "дневная" }[theme]}${theme === "auto" ? (night ? ", сейчас ночь" : ", сейчас день") : ""}. Сменить`;
+}
+paintPage();
+
 const map = new maplibregl.Map({
-  container: "map", style: "https://tiles.openfreemap.org/styles/liberty",
+  container: "map", style: styleUrl(night),
   center: [25.2, 58.75], zoom: 6.7, attributionControl: { compact: true,
     customAttribution: 'Камеры: <a href="https://tarktee.ee">Tark Tee</a>, OpenStreetMap' }
 });
 map.addControl(new maplibregl.NavigationControl(), "top-right");
 const me = new maplibregl.Marker({ element: Object.assign(document.createElement("div"), { className: "me" }) });
-const mapReady = new Promise(r => map.on("load", r));
+let mapNight = night, styleReady = false;
+map.on("style.load", () => { styleReady = true; if (mapNight) brighten(); drawLayers(); });
+// Готовая тёмная карта почти чёрная: подсвечиваем дороги и подписи.
+function brighten() {
+  const set = (id, prop, v) => { if (map.getLayer(id)) map.setPaintProperty(id, prop, v); };
+  set("background", "background-color", "#14191e"); set("water", "fill-color", "#0d2233"); set("waterway", "line-color", "#0d2233");
+  for (const id of ["highway_path", "highway_minor"]) set(id, "line-color", "#333d46");
+  for (const id of ["highway_major_casing", "highway_motorway_casing"]) set(id, "line-color", "#14191e");
+  for (const id of ["highway_major_inner", "highway_major_subtle"]) set(id, "line-color", "#56636e");
+  for (const id of ["highway_motorway_inner", "highway_motorway_subtle"]) set(id, "line-color", "#7d8a94");
+  for (const l of map.getStyle().layers) if (l.type === "symbol" && /^(place|highway_name)/.test(l.id)) {
+    set(l.id, "text-color", /city|town|country/.test(l.id) ? "#c9d2d9" : "#98a5af"); set(l.id, "text-halo-color", "#14191e");
+  }
+}
+// Стиль сначала скачиваем и только потом меняем: без связи останется прежняя карта, а не пустой экран.
+async function syncTheme() {
+  paintPage(); if (night === mapNight) return;
+  const want = night;
+  try {
+    const r = await fetch(styleUrl(want)); if (!r.ok) return;
+    const style = await r.json(); if (night !== want || mapNight === want) return;
+    mapNight = want; styleReady = false; map.setStyle(style, { diff: false });
+  } catch { /* повторим через минуту */ }
+}
+setInterval(syncTheme, 60000);
+$("theme").onclick = () => {
+  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  try { localStorage.setItem("theme", theme); } catch { /* не запомнится */ }
+  syncTheme();
+};
 
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a
   : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
@@ -36,30 +77,32 @@ const camsReady = fetch("cameras.json").then(r => { if (!r.ok) throw 0; return r
 }).catch(() => { throw new Error("Не удалось загрузить список камер. Обновите страницу."); });
 camsReady.catch(e => say(e.message));
 // Слои карты отдельно: предупреждения работают, даже если карта не загрузилась.
-Promise.all([camsReady, mapReady]).then(() => {
+function drawLayers() {
+  if (!cams.length || !styleReady || map.getSource("cams")) return;
   map.addSource("route", { type: "geojson", data: routeGeo(routes[active]) });
   map.addLayer({ id: "route", type: "line", source: "route", layout: { "line-join": "round", "line-cap": "round" },
-    paint: { "line-color": "#0b5fa5", "line-width": 6, "line-opacity": .8 } });
+    paint: { "line-color": mapNight ? "#4da3e8" : "#0b5fa5", "line-width": 6, "line-opacity": .8 } });
   map.addSource("cams", { type: "geojson", data: camGeo(usable()) });
   map.addLayer({ id: "cams", type: "circle", source: "cams", paint: {
-    "circle-color": "#fff", "circle-radius": ["interpolate", ["linear"], ["zoom"], 6, 5, 10, 11],
+    "circle-color": mapNight ? "#d9dde0" : "#fff", "circle-radius": ["interpolate", ["linear"], ["zoom"], 6, 5, 10, 11],
     "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 6, 2.5, 10, 4],
     "circle-stroke-color": ["case", ["get", "official"], "#d9252a", "#8a949d"] } });
   map.addLayer({ id: "camText", type: "symbol", source: "cams", minzoom: 8.5, layout: {
     "text-field": ["get", "limit"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true } });
-  map.on("click", "cams", e => {
-    const c = cams.find(x => x.id === e.features[0].properties.id), box = document.createElement("div");
-    const add = t => { const p = document.createElement("div"); p.textContent = t; box.append(p); return p; };
-    add(c.name || "Камера").style.fontWeight = "700";
-    if (c.road) add(c.road + (c.km != null ? `, ${c.km.toFixed(1)} км` : ""));
-    add(c.limit ? `Ограничение ${c.limit} км/ч` : "Ограничение неизвестно");
-    if (c.both) add("Меряет в обе стороны");
-    if (!c.official) add("Нет в официальном списке, возможно, снята");
-    new maplibregl.Popup().setLngLat([c.lon, c.lat]).setDOMContent(box).addTo(map);
-  });
-  map.on("mouseenter", "cams", () => map.getCanvas().style.cursor = "pointer");
-  map.on("mouseleave", "cams", () => map.getCanvas().style.cursor = "");
+}
+camsReady.then(drawLayers, () => {});
+map.on("click", "cams", e => {
+  const c = cams.find(x => x.id === e.features[0].properties.id), box = document.createElement("div");
+  const add = t => { const p = document.createElement("div"); p.textContent = t; box.append(p); return p; };
+  add(c.name || "Камера").style.fontWeight = "700";
+  if (c.road) add(c.road + (c.km != null ? `, ${c.km.toFixed(1)} км` : ""));
+  add(c.limit ? `Ограничение ${c.limit} км/ч` : "Ограничение неизвестно");
+  if (c.both) add("Меряет в обе стороны");
+  if (!c.official) add("Нет в официальном списке, возможно, снята");
+  new maplibregl.Popup().setLngLat([c.lon, c.lat]).setDOMContent(box).addTo(map);
 });
+map.on("mouseenter", "cams", () => map.getCanvas().style.cursor = "pointer");
+map.on("mouseleave", "cams", () => map.getCanvas().style.cursor = "");
 $("showOld").onchange = () => { map.getSource("cams")?.setData(camGeo(usable())); if (routes.length) { rescan(); showRoute(); } };
 
 // ---------- поиск адреса ----------

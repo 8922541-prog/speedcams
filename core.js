@@ -120,6 +120,15 @@
     if (over) out.push("slow");
     return out;
   }
+  // Высота солнца над горизонтом в градусах (точности в пару минут хватает для ночной темы).
+  function sunAltitude(ms, lat, lon) {
+    const n = ms / 86400000 + 2440587.5 - 2451545;
+    const g = (357.529 + .98560028 * n) * R, q = 280.459 + .98564736 * n;
+    const L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * R, e = 23.439 * R;
+    const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+    const h = ((18.697374558 + 24.06570982441908 * n) * 15 + lon) * R - ra;
+    return Math.asin(Math.sin(lat * R) * Math.sin(dec) + Math.cos(lat * R) * Math.cos(dec) * Math.cos(h)) / R;
+  }
   function pointAt(rt, m) {
     m = Math.max(0, Math.min(rt.length, m));
     let lo = 0, hi = rt.cum.length - 1;
@@ -127,6 +136,6 @@
     const s = rt.cum[hi] - rt.cum[lo], t = s ? (m - rt.cum[lo]) / s : 0, a = rt.pts[lo], b = rt.pts[hi];
     return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t, heading: rt.brg[lo] };
   }
-  const api = { angDiff, dist, bearing, buildRoute, project, headingMatches, camerasOnRoute, camerasAhead, makeGuard, alertClips, pointAt };
+  const api = { angDiff, dist, bearing, buildRoute, project, headingMatches, camerasOnRoute, camerasAhead, makeGuard, alertClips, sunAltitude, pointAt };
   if (typeof module !== "undefined") module.exports = api; else root.Core = api;
 })(this);

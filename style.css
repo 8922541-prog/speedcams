@@ -1,4 +1,5 @@
-:root{--ink:#17212b;--mute:#5b6875;--line:#d5dce2;--bg:#fff;--blue:#0b5fa5;--red:#d9252a}
+:root{--ink:#17212b;--mute:#5b6875;--line:#d5dce2;--bg:#fff;--blue:#0b5fa5;--red:#d9252a;--link:#0b5fa5;--soft:#eaf0f4;--err:#a3171b}
+body.night{--ink:#e6ebef;--mute:#a3afb9;--line:#35414b;--bg:#1b2229;--blue:#2673b5;--link:#7ab8ec;--soft:#2c3740;--err:#ff9a94;background:#14191e;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;overflow:hidden;font:16px/1.4 system-ui,sans-serif;color:var(--ink)}
@@ -13,27 +14,27 @@ button{font:inherit;border:0;border-radius:8px;padding:10px 14px;min-height:44px
 button:focus-visible{outline:3px solid #7ab8ec}
 button:disabled{opacity:.55}
 .primary{background:var(--blue);color:#fff;font-weight:600}
-.plain{background:#eaf0f4;color:var(--ink)}
+.plain{background:var(--soft);color:var(--ink)}
 #search .primary{width:100%;margin-top:12px}#search .plain{width:100%;margin-top:8px}
 #search #geo{margin:0 0 8px;background:#1b7a43}
-.link{background:none;color:var(--blue);padding:6px 0;width:100%;margin-top:4px;font-size:14px}
+.link{background:none;color:var(--link);padding:6px 0;width:100%;margin-top:2px;font-size:14px}
 #suggest{list-style:none;margin:0;padding:0;max-height:240px;overflow:auto}
 #suggest button{display:block;width:100%;text-align:left;background:none;border-radius:0;border-bottom:1px solid var(--line)}
-#suggest button:hover,#suggest button:focus{background:#eaf0f4}
+#suggest button:hover,#suggest button:focus{background:var(--soft)}
 #suggest small{color:var(--mute);display:block}
-#msg{margin:10px 0 0;color:#a3171b}
+#msg{margin:10px 0 0;color:var(--err)}
 #route{bottom:14px;max-height:52vh;overflow:auto}
 #route h1{font-size:22px;margin:0}
 #meta{margin:2px 0 8px;color:var(--mute)}
 #alts{display:flex;gap:6px;margin-bottom:10px}#alts:empty{display:none}
-#alts button{flex:1;padding:6px;font-size:14px;background:#eaf0f4}
-#alts button[aria-pressed=true]{background:var(--ink);color:#fff}
+#alts button{flex:1;padding:6px;font-size:14px;background:var(--soft)}
+#alts button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 #cams{list-style:none;margin:0 0 10px;padding:0}
 #cams li{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
 #cams div{flex:1}#cams small{display:block;color:var(--mute)}
 .sign{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;border:4px solid var(--red);background:#fff;color:#111;font-weight:700;font-size:14px}
 .row{display:flex;gap:8px;align-items:center}
-#route .row{position:sticky;bottom:-14px;background:#fff;padding:8px 0}
+#route .row{position:sticky;bottom:-14px;background:var(--bg);padding:8px 0}
 .row .primary{flex:1}
 #hud{bottom:14px;width:min(460px,calc(100% - 28px));left:50%;transform:translateX(-50%)}
 #alert{display:flex;gap:14px;align-items:center;margin-bottom:12px;min-height:64px;border-radius:8px}
@@ -46,9 +47,20 @@ button:disabled{opacity:.55}
 #speed{flex:1;color:var(--mute)}#speed b{font-size:32px;color:var(--ink)}
 #speed.over b{color:var(--red)}
 #left{color:var(--mute);font-size:14px}
-#legend{position:absolute;z-index:1;right:56px;top:10px;background:#fff;padding:8px 10px;border-radius:8px;font-size:13px;box-shadow:0 1px 6px #0003}
+#legend{position:absolute;z-index:1;right:56px;top:10px;background:var(--bg);padding:8px 10px;border-radius:8px;font-size:13px;box-shadow:0 1px 6px #0003}
 #legend small{display:block;color:var(--mute)}
 .me{width:22px;height:22px;border-radius:50%;background:var(--blue);border:3px solid #fff;box-shadow:0 0 6px #0007}
+.night button,.night input{color:var(--ink)}.night .primary{color:#fff}.night .link{color:var(--link)}.night #alts button[aria-pressed=true]{color:var(--bg)}
+.night .sign{background:#d9dde0}
+.night #hud.far #alert{background:#4a3a08;color:#ffe08a}
+.night #hud.near #alert{background:#b3161b}
+.night #warn{background:#e6ebef;color:#17212b}
+.night #speed.over b{color:#ff7b73}
+.night .maplibregl-ctrl-group,.night .maplibregl-ctrl-attrib,.night .maplibregl-popup-content{background:#1b2229;color:var(--ink)}
+.night .maplibregl-ctrl-group button+button{border-color:var(--line)}
+.night .maplibregl-ctrl-icon,.night .maplibregl-ctrl-attrib-button{filter:invert(1)}
+.night .maplibregl-ctrl-attrib a{color:var(--link)}
+.night .maplibregl-popup-tip{border-top-color:#1b2229;border-bottom-color:#1b2229}
 .driving #search,.driving #route,.driving #legend{display:none}
 @media(max-width:700px){
   #search,#route{left:8px;right:8px;width:auto}#search{top:8px}

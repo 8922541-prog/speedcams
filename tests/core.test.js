@@ -29,6 +29,10 @@ function runTests(C, data, osrm, drives) {
   ok("две камеры рядом: голос про обе", /near@x/.test(ride(line, two, null, 25, 0, 5000)) && /near@y/.test(ride(line, two, null, 25, 0, 5000)), ride(line, two, null, 25, 0, 5000));
   const g2 = C.makeGuard(), both = cam({ dir: null });
   ride(line, [both], null, 25, 0, 5000, g2); ok("обратный проезд предупреждает снова", ride(back, [both], null, 25, 0, 5000, g2) === "far@x,near@x,last@x");
+  const sun = iso => C.sunAltitude(Date.parse(iso), 59.437, 24.75);
+  ok("солнце: зимний полдень и вечер", sun("2026-12-24T10:20:00Z") > 5 && sun("2026-12-24T10:20:00Z") < 9 && sun("2026-12-24T16:00:00Z") < -5, sun("2026-12-24T10:20:00Z").toFixed(1));
+  ok("солнце: закат 24.12 около 15:25", Math.abs(sun("2026-12-24T13:25:00Z") + .8) < 1, sun("2026-12-24T13:25:00Z").toFixed(1));
+  ok("солнце: летом в 21:00 ещё день", sun("2026-06-21T18:00:00Z") > 3 && sun("2026-06-21T22:20:00Z") < -5);
   const cl = (...x) => (C.alertClips(...x) || ["нет"]).join("+");
   ok("фраза: километр, лимит", cl(1000, 90, false) === "d1000+l90");
   ok("фраза: 300 м, превышение", cl(300, 70, true) === "d300+l70+slow");
