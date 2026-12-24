@@ -192,7 +192,7 @@ const clipData = {}, clipBuf = {};
 let playing = [], live = true;
 try { live = localStorage.getItem("voice") !== "phone"; } catch { /* хранилище недоступно */ }
 const clipsLoaded = Promise.all(CLIPS.map(async n => {
-  try { const r = await fetch(`voice/${n}.m4a`); if (r.ok) clipData[n] = await r.arrayBuffer(); } catch { /* скажет телефон */ }
+  try { const r = await fetch(`voice/${n}.m4a?v=5`); if (r.ok) clipData[n] = await r.arrayBuffer(); } catch { /* скажет телефон */ }
 }));
 async function decodeClips() {
   await clipsLoaded;
