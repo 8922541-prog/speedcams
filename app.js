@@ -267,9 +267,10 @@ function start(route, demo) {
   hud(null, "Ищем спутники…", ""); $("speed").firstChild.textContent = "–"; $("left").textContent = "";
   const d0 = drive; Promise.race([Promise.all([audio.resume(), decodeClips()]), new Promise(r => setTimeout(r, 2000))]).then(() => { if (drive === d0 && !d0.spoke) speak(route ? (route.cams.length ? `Поехали. По пути ${camWord(route.cams.length)}` : "Поехали. По пути камер нет") : "Слежу за камерами", ["go"]); });
   if (demo) {
-    let m = Math.max(0, (route.cams[0]?.along ?? 0) - 2000); const v = 90 / 3.6, x = 6; // ускоренно в 6 раз
+    let m = Math.max(0, (route.cams[0]?.along ?? 0) - 2000); const v = 90 / 3.6; // ускоренно в 6 раз, у камеры с настоящей скоростью
     drive.timer = setInterval(() => {
-      m += v * x * .25;
+      const near = route.cams.some(c => c.along > m - 50 && c.along < m + 330);
+      m += v * (near ? 1 : 6) * .25;
       const p = Core.pointAt(route.rt, m);
       onFix({ ...p, speed: v, accuracy: 5, time: Date.now() });
       if (m >= route.rt.length) stop();
@@ -303,7 +304,7 @@ function alertMsg(t) { document.body.classList.remove("routed"); say(t); }
 function stop() {
   if (!drive) return;
   if (drive.watch != null) navigator.geolocation.clearWatch(drive.watch);
-  clearInterval(drive.timer); drive = null; wake?.release(); wake = null; hush(); alertUntil = 0;
+  clearInterval(drive.timer); drive = null; wake?.release(); wake = null; hush(); stopPing(); alertUntil = 0;
   me.remove(); $("hud").hidden = true; document.body.classList.remove("driving");
   if (routes.length) { drawRoute(routes[active]); document.body.classList.add("routed"); }
   map.easeTo({ pitch: 0, bearing: 0 });
@@ -336,8 +337,9 @@ function onFix(p) {
 function handle(p, heading, speed, along, estimated) {
   const kmh = Math.round(speed * 3.6), r = drive.route;
   // Сначала предупреждение, потом карта: ошибка на карте не должна заглушить голос.
-  const { next, fired } = drive.guard.update({ cams: usable(), p, heading, kmh, route: r, along });
+  const { next, fired, close } = drive.guard.update({ cams: usable(), p, heading, kmh, route: r, along });
   if (fired) announce(next, fired, kmh);
+  pinging(close, speed);
 
   const lim = next?.cam.limit;
   $("speed").firstChild.textContent = kmh;
@@ -360,13 +362,24 @@ function handle(p, heading, speed, along, estimated) {
     map.easeTo({ center: [p.lon, p.lat], zoom: 14.5, pitch: 45, bearing: kmh > 7 && heading != null ? heading : map.getBearing(), duration: drive.demo ? 250 : 900, easing: t => t });
   } catch (e) { console.error(e); }
 }
+// Последние метры: пищим без остановки и замолкаем в момент проезда.
+// GPS обновляется раз в секунду, поэтому момент проезда считаем по расстоянию и скорости.
+let ping = null, pingUntil = 0;
+function stopPing() { clearInterval(ping); ping = null; }
+function pinging(close, speed) {
+  if (!close) return stopPing();
+  pingUntil = Date.now() + close.dist / speed * 1000;
+  if (ping) return;
+  const once = () => Date.now() >= pingUntil ? stopPing() : beep(1, 1320);
+  ping = setInterval(once, 400); once();
+}
 let alertUntil = 0;
 const alerting = () => Date.now() < alertUntil; // предупреждение о камере ничем не перебиваем
 function announce(next, fired, kmh) {
   const lim = next.cam.limit, over = lim && kmh > lim;
   drive.spoke = true;
   navigator.vibrate?.(fired === "far" ? 200 : [200, 100, 200]);
-  if (fired === "last") return beep(2, 1320);
+  if (fired === "last") return; // дальше пищит pinging
   const m = Math.max(50, Math.round(next.dist / 50) * 50);
   alertUntil = Date.now() + 7000;
   beep(fired === "near" ? 3 : 1);

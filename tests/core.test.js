@@ -54,26 +54,42 @@ function runTests(C, data, osrm, drives) {
   }
   // Подъезд к каждой камере по реальной дороге: GPS раз в секунду, ошибка до 15 м, с маршрутом и без.
   let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5;
-  const miss = [], late = [], covered = new Set(); let runs = 0, minLead = 1e9;
+  const miss = [], late = [], noPing = [], longPing = [], multi = [], singles = new Set(), covered = new Set(); let odd = 0, runs = 0, minLead = 1e9;
   for (const d of drives) {
     const rt = C.buildRoute(d.coords), target = all.find(c => c.id === d.id); if (!target) continue;
     const at = C.project(rt, target).along; covered.add(d.id);
+    // Маршрут подходит к камере ближе 60 м больше одного раза (разворот рядом): писк проверяем только на одиночных.
+    let passes = 0, inside = false;
+    for (let m = 0; m < rt.length; m += 5) { const x = C.dist(C.pointAt(rt, m), target); if (!inside && x < 60) { passes++; inside = true; } else if (x > 90) inside = false; }
+    const uturn = d.coords.some((c, i) => i > 1 && C.angDiff(rt.brg[i - 1], rt.brg[i - 2]) > 150 && C.dist(rt.pts[i - 1], target) < 150);
+    // Петля у самой камеры: за последние 60 м дорога поворачивает больше чем на 120°. GPS путает её витки.
+    const loopy = C.angDiff(C.pointAt(rt, at - 60).heading, C.pointAt(rt, at).heading) > 120;
+    const single = passes === 1 && !uturn && !loopy; if (single) singles.add(d.id); else multi.push(d.name + " " + d.h);
     for (const mode of ["маршрут", "свободно"]) for (const kmh of [40, 60, 90, 120]) {
-      runs++; const g = C.makeGuard(), v = kmh / 3.6, route = mode === "маршрут" ? { cams: C.camerasOnRoute(rt, all) } : null;
-      let last = null, head = null, hint = null, lead = null;
-      for (let m = 0; m < at; m += v) {
+      runs++; const g = C.makeGuard(), v = kmh / 3.6, route = mode === "маршрут" ? { rt, cams: C.camerasOnRoute(rt, all) } : null;
+      let last = null, head = null, hint = null, lead = null, ping0 = null, ping1 = 0, wrong = 0, where = 0;
+      for (let m = 0; m < Math.min(rt.length, at + 400); m += v) {
         const q = C.pointAt(rt, m), p = { lat: q.lat + rnd() * 30 / 111320, lon: q.lon + rnd() * 30 / 57000 };
         if (!last) last = p; if (C.dist(last, p) > 12) { head = C.bearing(last, p); last = p; }
         let along = null; if (route) { const s = C.project(rt, p, hint); if (s.d <= 60) along = hint = s.along; }
         const r = g.update({ cams: all, p, heading: head, kmh, route, along });
-        if (r.fired && r.fired !== "last" && r.next.cam.id === d.id && lead == null) lead = at - m;
+        if (r.close && m < at) ping0 = at - m;
+        // камера на самом деле уже позади, а писк ещё идёт
+        if (r.close && r.close.cam.id === d.id && C.angDiff(C.bearing(q, target), q.heading) > 100 && C.dist(q, target) > 25) { wrong++; // ближе 25 м не отличить от ошибки GPS
+          if (wrong > ping1) { ping1 = wrong; where = Math.round(m - at); } } else wrong = 0;
+        if (m < at && r.fired && r.fired !== "last" && r.next.cam.id === d.id && lead == null) lead = at - m;
       }
       const tag = d.name + " " + d.h + "° " + mode + " " + kmh;
+      if (!single) { if (ping0 == null || ping1 > 1) odd++; }
+      else if (ping0 == null) noPing.push(tag); else if (ping1 > 1) longPing.push(tag + ": " + ping1 + " с, " + where + " м");
       if (lead == null) miss.push(tag); else { minLead = Math.min(minLead, lead / v); if (lead / v < 5) late.push(tag + " " + Math.round(lead) + "м"); }
     }
   }
   ok("проверены все камеры", covered.size === all.length, covered.size + "/" + all.length);
   ok("подъезды: ни одного молчания", !miss.length, runs + " проездов" + (miss.length ? ", молчал: " + miss.length + " " + miss.join("; ") : ""));
+  ok("писк перед каждой камерой", !noPing.length, noPing.length ? noPing.length + ": " + noPing.slice(0, 30).join("; ") : "есть везде");
+  ok("писк замолкает у камеры", !longPing.length, longPing.length ? longPing.length + ": " + longPing.slice(0, 40).join("; ") : "лишний писк не дольше 1 с");
+  out.push("     писк проверен на камерах: " + singles.size + "/" + all.length + "; маршруты с повторным проездом (" + multi.length + ", отличий " + odd + "): " + multi.join("; "));
   ok("предупреждение не позже чем за 5 с", !late.length, late.length ? late.join("; ") : "минимум " + minLead.toFixed(1) + " с");
   out.push(bad ? "ПРОВАЛЕНО: " + bad : "ВСЁ ПРОШЛО"); return out.join("\n");
 }
