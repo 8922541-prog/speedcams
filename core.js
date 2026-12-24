@@ -85,6 +85,14 @@
       reset() { seen.clear(); }
     };
   }
+  // Какие записи проиграть. null = такой записи нет, фразу скажет голос телефона.
+  function alertClips(m, limit, over) {
+    const near = (x, d) => Math.abs(m - x) <= d;
+    const out = [m >= 900 ? "d1000" : near(500, 75) ? "d500" : near(300, 50) ? "d300" : near(150, 30) ? "d150" : "ahead"];
+    if (limit) { if (![40, 50, 70, 90].includes(limit)) return null; out.push("l" + limit); }
+    if (over) out.push("slow");
+    return out;
+  }
   function pointAt(rt, m) {
     m = Math.max(0, Math.min(rt.length, m));
     let lo = 0, hi = rt.cum.length - 1;
@@ -92,6 +100,6 @@
     const s = rt.cum[hi] - rt.cum[lo], t = s ? (m - rt.cum[lo]) / s : 0, a = rt.pts[lo], b = rt.pts[hi];
     return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t, heading: rt.brg[lo] };
   }
-  const api = { angDiff, dist, bearing, buildRoute, project, headingMatches, camerasOnRoute, cameraAhead, makeAlerter, pointAt };
+  const api = { angDiff, dist, bearing, buildRoute, project, headingMatches, camerasOnRoute, cameraAhead, makeAlerter, alertClips, pointAt };
   if (typeof module !== "undefined") module.exports = api; else root.Core = api;
 })(this);

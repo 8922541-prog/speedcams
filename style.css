@@ -16,6 +16,7 @@ button:disabled{opacity:.55}
 .plain{background:#eaf0f4;color:var(--ink)}
 #search .primary{width:100%;margin-top:12px}#search .plain{width:100%;margin-top:8px}
 #search #geo{margin:0 0 8px;background:#1b7a43}
+.link{background:none;color:var(--blue);padding:6px 0;width:100%;margin-top:4px;font-size:14px}
 #suggest{list-style:none;margin:0;padding:0;max-height:240px;overflow:auto}
 #suggest button{display:block;width:100%;text-align:left;background:none;border-radius:0;border-bottom:1px solid var(--line)}
 #suggest button:hover,#suggest button:focus{background:#eaf0f4}

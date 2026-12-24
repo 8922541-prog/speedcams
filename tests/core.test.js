@@ -20,6 +20,12 @@ function runTests(C, data, osrm) {
   for (let d = 1500; d >= 0; d -= 25) { const a = al.check("k", d, 90); if (a) f.push(a + d); }
   ok("ровно два предупреждения", f.join() === "far1000,near300", f.join());
   const jump = C.makeAlerter(); ok("сразу вблизи: только near", jump.check("k", 100, 90) === "near" && jump.check("k", 50, 90) === null);
+  const cl = (...x) => (C.alertClips(...x) || ["нет"]).join("+");
+  ok("фраза: километр, лимит", cl(1000, 90, false) === "d1000+l90");
+  ok("фраза: 300 м, превышение", cl(300, 70, true) === "d300+l70+slow");
+  ok("фраза: 500, 150 и совсем близко", cl(500, 50) + cl(150, 40) + cl(60, null) === "d500+l50d150+l40ahead");
+  ok("фраза: 700 м без неверной цифры", cl(700, 90) === "ahead+l90");
+  ok("нет записи лимита: голос телефона", cl(300, 80) === "нет");
   const all = data.cameras.filter(c => c.official);
   for (const [name, r] of osrm) {
     const rt = C.buildRoute(r.routes[0].geometry.coordinates), cs = C.camerasOnRoute(rt, all);

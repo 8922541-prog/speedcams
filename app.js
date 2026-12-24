@@ -186,11 +186,49 @@ function beep(times) {
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .2);
   }
 }
-function speak(text) {
-  if (muted || !window.speechSynthesis) return;
-  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = "ru-RU"; speechSynthesis.speak(u);
+// Записанный голос: файлы в voice/. Если чего-то нет, говорит голос телефона.
+const CLIPS = ["go", "d1000", "d500", "d300", "d150", "ahead", "l40", "l50", "l70", "l90", "slow", "reroute", "arrived"];
+const clipData = {}, clipBuf = {};
+let playing = [], live = true;
+try { live = localStorage.getItem("voice") !== "phone"; } catch { /* хранилище недоступно */ }
+const clipsLoaded = Promise.all(CLIPS.map(async n => {
+  try { const r = await fetch(`voice/${n}.m4a`); if (r.ok) clipData[n] = await r.arrayBuffer(); } catch { /* скажет телефон */ }
+}));
+async function decodeClips() {
+  await clipsLoaded;
+  await Promise.all(CLIPS.map(async n => {
+    if (clipBuf[n] || !clipData[n]) return;
+    try { clipBuf[n] = await audio.decodeAudioData(clipData[n].slice(0)); } catch { /* скажет телефон */ }
+  }));
 }
-$("mute").onclick = () => { muted = !muted; if (muted) window.speechSynthesis?.cancel(); $("mute").textContent = muted ? "Звук выкл." : "Звук вкл."; };
+function hush() {
+  playing.forEach(s => { try { s.stop(); } catch { /* уже закончилась */ } }); playing = [];
+  window.speechSynthesis?.cancel();
+}
+function speak(text, clips, delay = 0) {
+  if (muted) return;
+  hush();
+  if (live && clips && audio?.state === "running" && clips.every(n => clipBuf[n])) {
+    let t = audio.currentTime + .05 + delay;
+    for (const n of clips) {
+      const s = audio.createBufferSource(); s.buffer = clipBuf[n]; s.connect(audio.destination); s.start(t);
+      playing.push(s); t += clipBuf[n].duration + .06;
+    }
+    return;
+  }
+  if (!window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(text); u.lang = "ru-RU"; speechSynthesis.speak(u);
+}
+$("mute").onclick = () => { muted = !muted; if (muted) hush(); $("mute").textContent = muted ? "Звук выкл." : "Звук вкл."; };
+
+const voiceLabel = () => $("voice").textContent = live ? "Голос: живой. Сменить на голос телефона" : "Голос: телефона. Сменить на живой";
+voiceLabel();
+$("voice").onclick = async () => {
+  live = !live; voiceLabel(); unlockAudio();
+  try { localStorage.setItem("voice", live ? "live" : "phone"); } catch { /* не запомнится */ }
+  if (live) { await audio.resume(); await decodeClips(); }
+  speak("Через 300 метров камера. Ограничение 90.", ["d300", "l90"]);
+};
 
 // ---------- поездка ----------
 let wake;
@@ -202,7 +240,7 @@ function start(route, demo) {
   drive = { route, demo, hint: null, off: 0, passed: 0, alerter: Core.makeAlerter() };
   document.body.classList.add("driving"); $("hud").hidden = false;
   hud(null, "Ищем спутники…", ""); $("speed").firstChild.textContent = "–"; $("left").textContent = "";
-  speak(route ? (route.cams.length ? `Поехали. По пути ${camWord(route.cams.length)}` : "Поехали. По пути камер нет") : "Слежу за камерами");
+  const d0 = drive; Promise.race([Promise.all([audio.resume(), decodeClips()]), new Promise(r => setTimeout(r, 2000))]).then(() => { if (drive === d0 && !d0.spoke) speak(route ? (route.cams.length ? `Поехали. По пути ${camWord(route.cams.length)}` : "Поехали. По пути камер нет") : "Слежу за камерами", ["go"]); });
   if (demo) {
     let m = Math.max(0, (route.cams[0]?.along ?? 0) - 2000); const v = 90 / 3.6, x = 6; // ускоренно в 6 раз
     drive.timer = setInterval(() => {
@@ -223,7 +261,7 @@ function alertMsg(t) { document.body.classList.remove("routed"); say(t); }
 function stop() {
   if (!drive) return;
   if (drive.watch != null) navigator.geolocation.clearWatch(drive.watch);
-  clearInterval(drive.timer); drive = null; wake?.release(); wake = null; window.speechSynthesis?.cancel();
+  clearInterval(drive.timer); drive = null; wake?.release(); wake = null; hush();
   me.remove(); $("hud").hidden = true; document.body.classList.remove("driving");
   if (routes.length) { drawRoute(routes[active]); document.body.classList.add("routed"); }
   map.easeTo({ pitch: 0, bearing: 0 });
@@ -256,7 +294,7 @@ function onFix(p) {
       const i = r.cams.findIndex(c => c.along > along - 15);
       $("left").textContent = `${km(r.rt.length - along)}, ${i < 0 ? "камер больше нет" : "ещё " + camWord(r.cams.length - i)}`;
       if (i >= 0) next = { cam: r.cams[i].cam, dist: Math.max(0, r.cams[i].along - along), key: r.cams[i].cam.id + "@" + Math.round(r.cams[i].along) };
-      if (r.rt.length - along < 40) { speak("Вы приехали"); const d = drive; setTimeout(() => { if (drive === d) stop(); }, 2500); }
+      if (r.rt.length - along < 40) { if (!drive.arrived) speak("Вы приехали", ["arrived"]); drive.arrived = true; const d = drive; setTimeout(() => { if (drive === d) stop(); }, 2500); }
     } else if (++drive.off >= 4 && kmh > 7) reroute(p);
   }
   // Без маршрута или в стороне от него смотрим камеры впереди по курсу.
@@ -275,8 +313,10 @@ function onFix(p) {
   hud(lim || "?", km(next.dist), where, next.dist <= (kmh > 65 ? 300 : 150) ? "near" : next.dist <= 1000 ? "far" : "");
   if (fired) {
     const m = Math.max(50, Math.round(next.dist / 50) * 50), l = lim ? ` Ограничение ${lim}.` : "";
+    drive.spoke = true;
     beep(fired === "near" ? 3 : 1); navigator.vibrate?.(fired === "near" ? [200, 100, 200] : 200);
-    speak((m >= 1000 ? "Через километр камера." : `Через ${m} метров камера.`) + l + (lim && kmh > lim ? " Сбавьте скорость." : ""));
+    speak((m >= 1000 ? "Через километр камера." : `Через ${m} метров камера.`) + l + (lim && kmh > lim ? " Сбавьте скорость." : ""),
+      Core.alertClips(next.dist, lim, lim && kmh > lim), fired === "near" ? .65 : .25);
   }
 }
 async function reroute(p) {
@@ -286,7 +326,7 @@ async function reroute(p) {
   try {
     const [r] = await fetchRoutes(p, dest, "false"); if (drive !== d) return;
     r.cams = Core.camerasOnRoute(r.rt, usable()); routes = [r]; active = 0; showRoute();
-    d.route = r; d.hint = null; d.off = 0; speak(`Маршрут перестроен. По пути ${camWord(r.cams.length)}`);
+    d.route = r; d.hint = null; d.off = 0; speak(`Маршрут перестроен. По пути ${camWord(r.cams.length)}`, ["reroute"]);
   } catch { /* повторим через 15 секунд */ } finally { d.busy = false; }
 }
 $("go").onclick = () => start(routes[active], false);
