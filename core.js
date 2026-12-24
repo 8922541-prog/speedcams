@@ -58,31 +58,49 @@
     }
     return out.sort((x, y) => x.along - y.along);
   }
-  // Без маршрута: ближайшая камера впереди по курсу.
-  function cameraAhead(cams, p, heading, max = 1200) {
-    let best = null;
-    if (heading == null) return null;
+  // Камеры впереди по курсу. Чем ближе камера, тем шире сектор: на повороте она бывает сбоку.
+  function camerasAhead(cams, p, heading, max = 1200) {
+    const out = [];
+    if (heading == null) return out;
     for (const cam of cams) {
+      if (Math.abs(cam.lat - p.lat) * M > max) continue;
       const d = dist(p, cam);
       if (d > max || !headingMatches(cam, heading)) continue;
-      if (angDiff(bearing(p, cam), heading) > (d < 150 ? 60 : 30)) continue;
-      if (!best || d < best.dist) best = { cam, dist: d };
+      if (d > 25 && angDiff(bearing(p, cam), heading) > (d < 150 ? 75 : d < 400 ? 50 : 30)) continue;
+      out.push({ cam, dist: d });
     }
-    return best;
+    return out.sort((a, b) => a.dist - b.dist);
   }
-  const thresholds = kmh => kmh > 65 ? { far: 1000, near: 300 } : { far: 500, near: 150 };
-  // Возвращает "far", "near" или null; каждый уровень срабатывает один раз на проезд.
-  function makeAlerter() {
-    const seen = new Map();
+  const thresholds = kmh => kmh > 65 ? { far: 1000, near: 300, last: 100 } : { far: 500, near: 150, last: 60 };
+  // Решает, о какой камере и когда предупреждать. Источника два: маршрут и камеры впереди по курсу.
+  // Второй страхует первый, если камера почему-то не попала на линию маршрута.
+  function makeGuard() {
+    const seen = new Map(); // id -> { lvl, min }
     return {
-      check(key, d, kmh) {
-        const t = thresholds(kmh), lvl = d <= t.near ? 2 : d <= t.far ? 1 : 0;
-        if (lvl <= (seen.get(key) || 0)) return null;
-        seen.set(key, lvl);
-        return lvl === 2 ? "near" : "far";
-      },
-      forget(keep) { for (const k of seen.keys()) if (!keep(k)) seen.delete(k); },
-      reset() { seen.clear(); }
+      // route: { cams: [{cam, along}] } или null; along: позиция на маршруте или null
+      update({ cams, p, heading, kmh, route, along }) {
+        const list = [], ids = new Set(), moving = kmh > 7;
+        for (const [id, s] of seen) { // проехали и удалились: следующий проезд предупреждаем заново
+          const d = dist(p, s.cam); s.min = Math.min(s.min, d);
+          if (d > 1500 || (d > s.min + 400 && heading != null && angDiff(bearing(p, s.cam), heading) > 90)) seen.delete(id);
+        }
+        if (route && along != null) for (const c of route.cams) {
+          const d = c.along - along;
+          if (d > -15 && !ids.has(c.cam.id)) { ids.add(c.cam.id); list.push({ cam: c.cam, dist: Math.max(0, d) }); }
+        }
+        if (moving) for (const c of camerasAhead(cams, p, heading)) if (!ids.has(c.cam.id)) list.push(c);
+        list.sort((a, b) => a.dist - b.dist);
+        const next = list[0] || null, t = thresholds(kmh);
+        if (moving) for (const c of list) {
+          if (c.dist > t.far) break;
+          const lvl = c.dist <= t.last ? 3 : c.dist <= t.near ? 2 : 1, s = seen.get(c.cam.id), was = s ? s.lvl : 0;
+          if (lvl <= was || (lvl === 1 && c !== next)) continue;
+          seen.set(c.cam.id, { cam: c.cam, lvl, min: s ? s.min : Infinity });
+          // Первое предупреждение всегда голосом, даже если камера появилась совсем близко.
+          return { next: c, fired: lvl === 3 ? (was >= 2 ? "last" : "near") : lvl === 2 ? "near" : "far" };
+        }
+        return { next, fired: null };
+      }
     };
   }
   // Какие записи проиграть. null = такой записи нет, фразу скажет голос телефона.
@@ -100,6 +118,6 @@
     const s = rt.cum[hi] - rt.cum[lo], t = s ? (m - rt.cum[lo]) / s : 0, a = rt.pts[lo], b = rt.pts[hi];
     return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t, heading: rt.brg[lo] };
   }
-  const api = { angDiff, dist, bearing, buildRoute, project, headingMatches, camerasOnRoute, cameraAhead, makeAlerter, alertClips, pointAt };
+  const api = { angDiff, dist, bearing, buildRoute, project, headingMatches, camerasOnRoute, camerasAhead, makeGuard, alertClips, pointAt };
   if (typeof module !== "undefined") module.exports = api; else root.Core = api;
 })(this);

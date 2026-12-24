@@ -30,11 +30,14 @@ const camGeo = list => ({ type: "FeatureCollection", features: list.map(c => ({ 
   geometry: { type: "Point", coordinates: [c.lon, c.lat] },
   properties: { id: c.id, limit: c.limit ? String(c.limit) : "?", official: c.official } })) });
 
-const camsReady = fetch("cameras.json").then(r => { if (!r.ok) throw 0; return r.json(); }).then(async d => {
+const camsReady = fetch("cameras.json").then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => {
   cams = d.cameras;
   $("upd").textContent = `Данные от ${d.updated.split("-").reverse().join(".")}`;
-  await mapReady;
-  map.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+}).catch(() => { throw new Error("Не удалось загрузить список камер. Обновите страницу."); });
+camsReady.catch(e => say(e.message));
+// Слои карты отдельно: предупреждения работают, даже если карта не загрузилась.
+Promise.all([camsReady, mapReady]).then(() => {
+  map.addSource("route", { type: "geojson", data: routeGeo(routes[active]) });
   map.addLayer({ id: "route", type: "line", source: "route", layout: { "line-join": "round", "line-cap": "round" },
     paint: { "line-color": "#0b5fa5", "line-width": 6, "line-opacity": .8 } });
   map.addSource("cams", { type: "geojson", data: camGeo(usable()) });
@@ -57,7 +60,6 @@ const camsReady = fetch("cameras.json").then(r => { if (!r.ok) throw 0; return r
   map.on("mouseenter", "cams", () => map.getCanvas().style.cursor = "pointer");
   map.on("mouseleave", "cams", () => map.getCanvas().style.cursor = "");
 });
-camsReady.catch(() => say("Не удалось загрузить список камер. Обновите страницу."));
 $("showOld").onchange = () => { map.getSource("cams")?.setData(camGeo(usable())); if (routes.length) { rescan(); showRoute(); } };
 
 // ---------- поиск адреса ----------
@@ -132,7 +134,8 @@ async function fetchRoutes(a, b, alternatives) {
   finally { clearTimeout(t); }
 }
 const rescan = () => routes.forEach(r => r.cams = Core.camerasOnRoute(r.rt, usable()));
-const drawRoute = r => map.getSource("route").setData(r ? { type: "Feature", properties: {}, geometry: r.geometry } : { type: "FeatureCollection", features: [] });
+const routeGeo = r => r ? { type: "Feature", properties: {}, geometry: r.geometry } : { type: "FeatureCollection", features: [] };
+const drawRoute = r => map.getSource("route")?.setData(routeGeo(r));
 
 $("search").onsubmit = async e => {
   e.preventDefault(); say(""); $("suggest").hidden = true; sugSeq++; clearTimeout(sugTimer);
@@ -176,13 +179,14 @@ $("clear").onclick = () => { routes = []; drawRoute(null); $("route").hidden = t
 // ---------- звук ----------
 let audio;
 function unlockAudio() { // iOS разрешает звук только после нажатия
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* старый iOS */ } // звук и в беззвучном режиме
   audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
 }
-function beep(times) {
-  if (muted || !audio) return;
+function beep(times, freq = 880) {
+  if (muted || audio?.state !== "running") return;
   for (let i = 0; i < times; i++) {
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .22;
-    o.frequency.value = 880; g.gain.setValueAtTime(.35, t); g.gain.exponentialRampToValueAtTime(.001, t + .18);
+    o.frequency.value = freq; g.gain.setValueAtTime(.35, t); g.gain.exponentialRampToValueAtTime(.001, t + .18);
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .2);
   }
 }
@@ -219,7 +223,7 @@ function speak(text, clips, delay = 0) {
   if (!window.speechSynthesis) return;
   const u = new SpeechSynthesisUtterance(text); u.lang = "ru-RU"; speechSynthesis.speak(u);
 }
-$("mute").onclick = () => { muted = !muted; if (muted) hush(); $("mute").textContent = muted ? "Звук выкл." : "Звук вкл."; };
+$("mute").onclick = () => { if (!muted && audio?.state !== "running") return unlockAudio(); muted = !muted; if (muted) hush(); $("mute").textContent = muted ? "Звук выкл." : "Звук вкл."; };
 
 const voiceLabel = () => $("voice").textContent = live ? "Голос: живой. Сменить на голос телефона" : "Голос: телефона. Сменить на живой";
 voiceLabel();
@@ -231,14 +235,35 @@ $("voice").onclick = async () => {
 };
 
 // ---------- поездка ----------
-let wake;
-const keepAwake = async () => { try { wake = await navigator.wakeLock?.request("screen"); if (!drive) wake?.release(); } catch { /* не поддерживается */ } };
-document.addEventListener("visibilitychange", () => { if (drive && !document.hidden) keepAwake(); });
+let wake, hiddenAt = 0;
+const warn = t => { $("warn").textContent = t || ""; $("warn").hidden = !t; };
+async function keepAwake() {
+  try {
+    if (!navigator.wakeLock) throw 0;
+    wake = await navigator.wakeLock.request("screen"); if (!drive) wake.release();
+  } catch { if (drive && !document.hidden) drive.noWake = true; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!drive) return;
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  // Пока страница скрыта, браузер останавливает и GPS, и звук. Поднимаем всё заново.
+  keepAwake(); audio?.resume(); if (!drive.demo) watchGps();
+  if (Date.now() - hiddenAt > 3000) speak("Сайт был свёрнут, предупреждения не работали. Снова слежу.");
+});
 
+function watchGps() {
+  if (drive.watch != null) navigator.geolocation.clearWatch(drive.watch);
+  drive.watchAt = Date.now();
+  drive.watch = navigator.geolocation.watchPosition(p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude,
+    heading: p.coords.heading, speed: p.coords.speed, accuracy: p.coords.accuracy, time: p.timestamp }),
+    e => { if (e.code === 1) { const t = geoError(e); stop(); alertMsg(t); } }, // остальное ловит tick
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+}
 function start(route, demo) {
-  stop(); unlockAudio(); keepAwake(); lastFix = null;
-  drive = { route, demo, hint: null, off: 0, passed: 0, alerter: Core.makeAlerter() };
-  document.body.classList.add("driving"); $("hud").hidden = false;
+  stop(); unlockAudio(); lastFix = null;
+  drive = { route, demo, hint: null, off: 0, guard: Core.makeGuard(), lastReal: Date.now(), base: null };
+  keepAwake();
+  document.body.classList.add("driving"); $("hud").hidden = false; warn("");
   hud(null, "Ищем спутники…", ""); $("speed").firstChild.textContent = "–"; $("left").textContent = "";
   const d0 = drive; Promise.race([Promise.all([audio.resume(), decodeClips()]), new Promise(r => setTimeout(r, 2000))]).then(() => { if (drive === d0 && !d0.spoke) speak(route ? (route.cams.length ? `Поехали. По пути ${camWord(route.cams.length)}` : "Поехали. По пути камер нет") : "Слежу за камерами", ["go"]); });
   if (demo) {
@@ -252,16 +277,33 @@ function start(route, demo) {
     return;
   }
   if (!navigator.geolocation || !isSecureContext) { stop(); return say("Геолокация работает только через HTTPS или localhost."); }
-  drive.watch = navigator.geolocation.watchPosition(p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude,
-    heading: p.coords.heading, speed: p.coords.speed, accuracy: p.coords.accuracy, time: p.timestamp }),
-    e => { if (e.code === 1) { stop(); alertMsg(geoError(e)); } else hud(null, "Нет сигнала GPS", "Предупреждения временно не работают"); },
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  watchGps(); drive.timer = setInterval(tick, 1000);
+}
+// Раз в секунду: жив ли звук и GPS. Пока GPS молчит, считаем положение по последней скорости.
+function tick() {
+  const d = drive; if (!d || document.hidden) return;
+  const noSound = audio?.state !== "running";
+  if (noSound) audio?.resume().catch(() => {});
+  if (!muted) $("mute").textContent = noSound ? "Вернуть звук" : "Звук вкл.";
+  const age = Date.now() - d.lastReal, moving = d.base && d.base.speed > 2, lost = age > 10000 && (moving || !d.base);
+  if (age > 20000 && Date.now() - d.watchAt > 20000) watchGps(); // подписка на GPS иногда умирает
+  if (lost && !d.lost && !alerting()) { d.lost = true; beep(1); speak("Нет сигнала GPS. Следите за знаками."); }
+  warn(lost ? "Нет сигнала GPS, предупреждения могут не сработать" : noSound && !muted ? "Звук остановлен телефоном, нажмите «Вернуть звук»"
+    : d.noWake ? "Экран может погаснуть, отключите автоблокировку" : "");
+  if (!moving || age < 2500) return;
+  const b = d.base, m = b.speed * age / 1000;
+  if (b.along != null && b.route === d.route && age < 45000)
+    handle(Core.pointAt(d.route.rt, b.along + m), b.heading, b.speed, Math.min(d.route.rt.length, b.along + m), true);
+  else if (b.along == null && b.heading != null && age < 15000) {
+    const h = b.heading * Math.PI / 180;
+    handle({ lat: b.p.lat + m * Math.cos(h) / 111320, lon: b.p.lon + m * Math.sin(h) / (111320 * Math.cos(b.p.lat * Math.PI / 180)) }, b.heading, b.speed, null, true);
+  }
 }
 function alertMsg(t) { document.body.classList.remove("routed"); say(t); }
 function stop() {
   if (!drive) return;
   if (drive.watch != null) navigator.geolocation.clearWatch(drive.watch);
-  clearInterval(drive.timer); drive = null; wake?.release(); wake = null; hush();
+  clearInterval(drive.timer); drive = null; wake?.release(); wake = null; hush(); alertUntil = 0;
   me.remove(); $("hud").hidden = true; document.body.classList.remove("driving");
   if (routes.length) { drawRoute(routes[active]); document.body.classList.add("routed"); }
   map.easeTo({ pitch: 0, bearing: 0 });
@@ -271,8 +313,7 @@ function hud(limit, big, small, level) {
   $("hud").className = level || "";
 }
 function onFix(p) {
-  if (!drive) return;
-  if (p.accuracy > 150) return hud(null, "Слабый сигнал GPS", "Ждём точное местоположение");
+  if (!drive || p.accuracy > 150) return; // неточную точку не берём, tick ведёт по расчёту
   // Скорость и курс дают не все телефоны: досчитываем по прошлым точкам.
   if (!lastFix) lastFix = p;
   const moved = Core.dist(lastFix, p), dt = (p.time - lastFix.time) / 1000;
@@ -280,44 +321,57 @@ function onFix(p) {
   if (speed == null || isNaN(speed)) speed = dt > 0 ? moved / dt : drive.speed || 0;
   if (heading == null || isNaN(heading)) heading = moved > 12 ? Core.bearing(lastFix, p) : drive.heading ?? null;
   if (moved > 12 || dt > 5) lastFix = p;
-  drive.speed = speed; drive.heading = heading;
-  const kmh = Math.round(speed * 3.6);
+  drive.speed = speed; drive.heading = heading; drive.lastReal = Date.now();
+  if (drive.lost) { drive.lost = false; if (!alerting()) speak("Сигнал GPS вернулся."); }
 
-  me.setLngLat([p.lon, p.lat]).addTo(map);
-  map.easeTo({ center: [p.lon, p.lat], zoom: 14.5, pitch: 45, bearing: kmh > 7 && heading != null ? heading : map.getBearing(), duration: drive.demo ? 250 : 900, easing: t => t });
-
-  let next = null, along = null; const r = drive.route;
+  let along = null; const r = drive.route;
   if (r) {
     const pos = Core.project(r.rt, p, drive.hint);
-    if (pos.d <= Math.max(60, p.accuracy)) {
-      drive.off = 0; along = drive.hint = pos.along;
-      const i = r.cams.findIndex(c => c.along > along - 15);
-      $("left").textContent = `${km(r.rt.length - along)}, ${i < 0 ? "камер больше нет" : "ещё " + camWord(r.cams.length - i)}`;
-      if (i >= 0) next = { cam: r.cams[i].cam, dist: Math.max(0, r.cams[i].along - along), key: r.cams[i].cam.id + "@" + Math.round(r.cams[i].along) };
-      if (r.rt.length - along < 40) { if (!drive.arrived) speak("Вы приехали", ["arrived"]); drive.arrived = true; const d = drive; setTimeout(() => { if (drive === d) stop(); }, 2500); }
-    } else if (++drive.off >= 4 && kmh > 7) reroute(p);
+    if (pos.d <= Math.max(60, p.accuracy)) { drive.off = 0; along = drive.hint = pos.along; }
+    else if (++drive.off >= 4 && speed > 2) reroute(p);
   }
-  // Без маршрута или в стороне от него смотрим камеры впереди по курсу.
-  if (along == null) {
-    const a = kmh > 7 ? Core.cameraAhead(usable(), p, heading) : null;
-    if (a) next = { ...a, key: a.cam.id };
-    drive.alerter.forget(k => k.includes("@") || Core.dist(cams.find(c => c.id === k), p) < 1500);
-    $("left").textContent = r ? "Вы сошли с маршрута" : "";
-  }
+  drive.base = { p, heading, speed, along, route: r };
+  handle(p, heading, speed, along, false);
+}
+function handle(p, heading, speed, along, estimated) {
+  const kmh = Math.round(speed * 3.6), r = drive.route;
+  // Сначала предупреждение, потом карта: ошибка на карте не должна заглушить голос.
+  const { next, fired } = drive.guard.update({ cams: usable(), p, heading, kmh, route: r, along });
+  if (fired) announce(next, fired, kmh);
+
   const lim = next?.cam.limit;
   $("speed").firstChild.textContent = kmh;
   $("speed").className = lim && next.dist < 1000 && kmh > lim ? "over" : "";
-  if (!next) return hud(null, along == null ? "Камер рядом нет" : "Камер впереди нет", "");
-  const where = [next.cam.name, next.cam.road].filter(Boolean).join(", ");
-  const fired = kmh > 7 ? drive.alerter.check(next.key, next.dist, kmh) : null;
-  hud(lim || "?", km(next.dist), where, next.dist <= (kmh > 65 ? 300 : 150) ? "near" : next.dist <= 1000 ? "far" : "");
-  if (fired) {
-    const m = Math.max(50, Math.round(next.dist / 50) * 50), l = lim ? ` Ограничение ${lim}.` : "";
-    drive.spoke = true;
-    beep(fired === "near" ? 3 : 1); navigator.vibrate?.(fired === "near" ? [200, 100, 200] : 200);
-    speak((m >= 1000 ? "Через километр камера." : `Через ${m} метров камера.`) + l + (lim && kmh > lim ? " Сбавьте скорость." : ""),
-      Core.alertClips(next.dist, lim, lim && kmh > lim), fired === "near" ? .65 : .25);
+  if (along != null) {
+    const n = r.cams.filter(c => c.along > along - 15).length;
+    $("left").textContent = `${km(r.rt.length - along)}, ${n ? "ещё " + camWord(n) : "камер больше нет"}`;
+  } else $("left").textContent = r ? "Вы сошли с маршрута" : "";
+  if (next) hud(lim || "?", km(next.dist), [next.cam.name, next.cam.road].filter(Boolean).join(", "),
+    next.dist <= (kmh > 65 ? 300 : 150) ? "near" : next.dist <= 1000 ? "far" : "");
+  else hud(null, along == null ? "Камер рядом нет" : "Камер впереди нет", "");
+
+  if (along != null && !estimated && r.rt.length - along < 40) {
+    if (!alerting()) speak("Вы приехали", ["arrived"]);
+    if (drive.demo) { const d = drive; setTimeout(() => { if (drive === d) stop(); }, 2500); }
+    drive.route = null; // дальше следим без маршрута, пока не нажмут «Стоп»
   }
+  try {
+    me.setLngLat([p.lon, p.lat]).addTo(map);
+    map.easeTo({ center: [p.lon, p.lat], zoom: 14.5, pitch: 45, bearing: kmh > 7 && heading != null ? heading : map.getBearing(), duration: drive.demo ? 250 : 900, easing: t => t });
+  } catch (e) { console.error(e); }
+}
+let alertUntil = 0;
+const alerting = () => Date.now() < alertUntil; // предупреждение о камере ничем не перебиваем
+function announce(next, fired, kmh) {
+  const lim = next.cam.limit, over = lim && kmh > lim;
+  drive.spoke = true;
+  navigator.vibrate?.(fired === "far" ? 200 : [200, 100, 200]);
+  if (fired === "last") return beep(2, 1320);
+  const m = Math.max(50, Math.round(next.dist / 50) * 50);
+  alertUntil = Date.now() + 7000;
+  beep(fired === "near" ? 3 : 1);
+  speak((m >= 1000 ? "Через километр камера." : `Через ${m} метров камера.`) + (lim ? ` Ограничение ${lim}.` : "") + (over ? " Сбавьте скорость." : ""),
+    Core.alertClips(next.dist, lim, over), fired === "near" ? .65 : .25);
 }
 async function reroute(p) {
   const d = drive;
@@ -326,7 +380,7 @@ async function reroute(p) {
   try {
     const [r] = await fetchRoutes(p, dest, "false"); if (drive !== d) return;
     r.cams = Core.camerasOnRoute(r.rt, usable()); routes = [r]; active = 0; showRoute();
-    d.route = r; d.hint = null; d.off = 0; speak(`Маршрут перестроен. По пути ${camWord(r.cams.length)}`, ["reroute"]);
+    d.route = r; d.hint = null; d.off = 0; if (!alerting()) speak(`Маршрут перестроен. По пути ${camWord(r.cams.length)}`, ["reroute"]);
   } catch { /* повторим через 15 секунд */ } finally { d.busy = false; }
 }
 $("go").onclick = () => start(routes[active], false);
