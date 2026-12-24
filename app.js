@@ -102,6 +102,17 @@ const locate = () => new Promise((ok, no) => {
     e => no(new Error(geoError(e))), { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
 });
 
+// Спрашиваем разрешение сразу при открытии сайта и показываем человека на карте.
+async function askLocation() {
+  try {
+    const p = await locate();
+    if (drive) return;
+    me.setLngLat([p.lon, p.lat]).addTo(map);
+    if (!routes.length) map.easeTo({ center: [p.lon, p.lat], zoom: 11 });
+  } catch (e) { if (!drive && !routes.length) say(e.message); }
+}
+askLocation();
+
 // ---------- маршрут ----------
 async function fetchRoutes(a, b, alternatives) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
