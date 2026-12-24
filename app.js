@@ -94,7 +94,11 @@ for (const id of ["from", "to"]) $(id).addEventListener("input", () => {
 
 // ---------- геолокация ----------
 const geoError = e => e.code === 1
-  ? "Доступ к геолокации запрещён. Разрешите его в настройках браузера или укажите адрес отправления."
+  ? "Геолокация запрещена. " + (/iPhone|iPad/.test(navigator.userAgent)
+    ? "Откройте Настройки → Конфиденциальность и безопасность → Службы геолокации → ваш браузер → «При использовании». Затем обновите страницу."
+    : /Android/.test(navigator.userAgent)
+    ? "Нажмите значок слева от адреса сайта → Разрешения → Местоположение → Разрешить. Проверьте, что геолокация включена и на телефоне."
+    : "Нажмите значок слева от адреса сайта и разрешите местоположение.")
   : "Не удалось определить местоположение. Проверьте, что GPS включён.";
 const locate = () => new Promise((ok, no) => {
   if (!navigator.geolocation || !isSecureContext) return no(new Error("Геолокация работает только через HTTPS или localhost."));
@@ -103,14 +107,17 @@ const locate = () => new Promise((ok, no) => {
 });
 
 // Спрашиваем разрешение сразу при открытии сайта и показываем человека на карте.
+// Кнопка остаётся, пока нет координат: часть браузеров показывает запрос только после нажатия.
 async function askLocation() {
   try {
     const p = await locate();
+    $("geo").hidden = true; say("");
     if (drive) return;
     me.setLngLat([p.lon, p.lat]).addTo(map);
     if (!routes.length) map.easeTo({ center: [p.lon, p.lat], zoom: 11 });
   } catch (e) { if (!drive && !routes.length) say(e.message); }
 }
+$("geo").onclick = () => { say(""); askLocation(); };
 askLocation();
 
 // ---------- маршрут ----------
@@ -138,6 +145,7 @@ $("search").onsubmit = async e => {
       if (!r.length) throw new Error(`Не нашли «${t}» в Эстонии.`); return r[0]; };
     dest = dest || await find(q);
     const start = f ? (origin = origin || await find(f)) : await locate();
+    if (!f) $("geo").hidden = true;
     routes = await fetchRoutes(start, dest, "true"); active = 0; rescan(); showRoute(true);
   } catch (err) { say(err.message); }
   finally { $("build").disabled = false; }
